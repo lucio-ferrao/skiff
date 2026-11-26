@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use ansi_to_tui::IntoText;
 use crossterm::event::{
@@ -152,6 +152,8 @@ struct App {
     attach: Option<String>,
     /// `skiff master`: cards are their title rows alone, without the session's screen.
     compact: bool,
+    /// When the panels' session was chosen, as this list last followed it.
+    chosen: Option<SystemTime>,
 }
 
 /// The session picker; [compact], `skiff master`, for a narrow column beside `skiff panel`.
@@ -207,6 +209,7 @@ pub fn ui(compact: bool) -> io::Result<()> {
         quit: false,
         attach: None,
         compact,
+        chosen: None,
     };
     loop {
         let mut terminal = ratatui::init();
@@ -254,6 +257,9 @@ fn run(
                     app.previews.insert(name, text);
                 }
             }
+        }
+        if app.compact {
+            app.follow_chosen();
         }
         terminal.draw(|frame| app.draw(frame))?;
         if !app.compact && last_preview.elapsed() >= PREVIEW_INTERVAL {
@@ -1256,6 +1262,23 @@ impl App {
         order.insert(index, dragged.clone());
         let result = session::arrange(&dragged, space.as_deref(), order);
         self.report(result);
+    }
+
+    /// `skiff master`: the selection goes to the session chosen for the panels, in this master or
+    /// in another (over ssh, on another computer), without sending it to them again.
+    fn follow_chosen(&mut self) {
+        // the list not there yet, or busy with a card: the choice waits
+        if self.sessions.is_empty() || self.dialog.is_some() || self.dragging.is_some() {
+            return;
+        }
+        let Some((when, name)) = panel::chosen_since(self.chosen) else {
+            return;
+        };
+        self.chosen = Some(when);
+        if self.selected.as_ref() != Some(&name) && self.visible().iter().any(|s| s.name == name) {
+            self.selected = Some(name);
+            self.reveal = true;
+        }
     }
 
     fn selected_session(&self) -> Option<&Session> {
