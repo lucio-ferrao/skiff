@@ -25,6 +25,7 @@ usage: skiff [<session>]                 open a session (no session: the session
        skiff kill <session>
        skiff collapse <space>              fold a space, hiding its sessions
        skiff expand <space>
+       skiff arrange <space...>            put the spaces in this order (those left out follow by name)
        skiff state <idle|working|asking|ready> [--from <state,...>]
                                            for the session in $ZMX_SESSION
        skiff seen <session>
@@ -99,6 +100,9 @@ fn run(args: &[&str]) -> std::io::Result<()> {
         ["kill", name] => session::kill(name),
         ["collapse", space] => session::set_collapsed(space, true),
         ["expand", space] => session::set_collapsed(space, false),
+        ["arrange", spaces @ ..] if !spaces.is_empty() => {
+            session::arrange_spaces(spaces.iter().map(|space| space.to_string()).collect())
+        }
         ["state", value] => state(value, None),
         ["state", value, "--from", from] => state(value, Some(from)),
         ["seen", name] => session::mark_seen(name),
