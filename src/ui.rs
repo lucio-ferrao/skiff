@@ -30,7 +30,8 @@ use crate::watch;
 /// A card is at least this wide; the grid fits as many columns as it can.
 const CARD_MIN_WIDTH: u16 = 32;
 const CARD_HEIGHT: u16 = 10;
-/// Blank columns after a card, and blank rows under a row of cards.
+/// Blank columns after a card, and blank rows under a row of cards (none in `skiff master`, whose
+/// cards are one row each and lie one under the other).
 const CARD_GAP: u16 = 2;
 const ROW_GAP: u16 = 1;
 const PREVIEW_INTERVAL: Duration = Duration::from_secs(1);
@@ -67,10 +68,11 @@ enum Message {
 }
 
 enum Dialog {
-    /// A new session, in [space] when it was asked for over a space.
+    /// A new session, asked for by its name and space as [Edit] asks; an empty space is none.
     New {
         title: String,
-        space: Option<String>,
+        space: String,
+        field: usize,
     },
     Edit {
         name: String,
@@ -141,9 +143,10 @@ struct App {
     /// Each space's rule with its name, where it was drawn last: dragged to move the space.
     headers: Vec<(String, Rect)>,
     press_space: Option<(String, (u16, u16))>,
-    /// The group whose background the left button went down on (None: the sessions without a
-    /// space).
-    press_group: Option<Option<String>>,
+    /// The button that starts a new session, where it was drawn last.
+    new_button: Rect,
+    /// The dialog in the middle, where it was drawn last: a click outside it closes it.
+    dialog_area: Rect,
     dragging_space: Option<String>,
     notice: Option<String>,
     started: Instant,
@@ -202,7 +205,8 @@ pub fn ui(compact: bool) -> io::Result<()> {
         pointer: (0, 0),
         headers: Vec::new(),
         press_space: None,
-        press_group: None,
+        new_button: Rect::default(),
+        dialog_area: Rect::default(),
         dragging_space: None,
         notice: None,
         started: Instant::now(),
@@ -289,6 +293,10 @@ fn run(
 impl App {
     fn card_height(&self) -> u16 {
         if self.compact { 1 } else { CARD_HEIGHT }
+    }
+
+    fn row_gap(&self) -> u16 {
+        if self.compact { 0 } else { ROW_GAP }
     }
 
     fn set_sessions(&mut self, sessions: Vec<Session>) {
@@ -410,13 +418,13 @@ impl App {
                 let position = position as u16;
                 let rect = Rect::new(
                     MARGIN + (position % columns) * card_width,
-                    first_row + (position / columns) * (self.card_height() + ROW_GAP),
+                    first_row + (position / columns) * (self.card_height() + self.row_gap()),
                     card_width,
                     self.card_height(),
                 );
                 layout.cards.push((name, rect));
             }
-            y = first_row + count.div_ceil(columns) * (self.card_height() + ROW_GAP);
+            y = first_row + count.div_ceil(columns) * (self.card_height() + self.row_gap());
             // an open space ends on a blank row of its shade
             if named && !folded {
                 y += SPACE_FOOTER;
@@ -676,22 +684,27 @@ impl App {
         }
     }
 
-    fn draw_status(&self, frame: &mut Frame, area: Rect) {
-        let line = if self.filtering || !self.filter.is_empty() {
-            Line::from(vec![
-                Span::styled(" / ", Style::new().fg(DIM)),
+    /// The bottom row: the button that starts a new session, then the filter, a notice or, but in
+    /// `skiff master`'s narrow column, the keys.
+    fn draw_status(&mut self, frame: &mut Frame, area: Rect) {
+        let button = Span::styled(" + New ", Style::new().fg(TEXT).bg(TITLE));
+        self.new_button = Rect::new(area.x, area.y, (button.width() as u16).min(area.width), 1);
+        let mut line = vec![button];
+        if self.filtering || !self.filter.is_empty() {
+            line.extend([
+                Span::styled("  / ", Style::new().fg(DIM)),
                 Span::styled(self.filter.clone(), Style::new().fg(TEXT)),
                 Span::styled(if self.filtering { "▏" } else { "" }, Style::new().fg(TEXT)),
-            ])
+            ]);
         } else if let Some(notice) = &self.notice {
-            Line::from(Span::styled(format!(" {notice}"), Style::new().fg(ASKING)))
-        } else {
-            Line::from(Span::styled(
-                " enter open · w window · n new · r name & space · del end · / filter · esc quit",
+            line.push(Span::styled(format!("  {notice}"), Style::new().fg(ASKING)));
+        } else if !self.compact {
+            line.push(Span::styled(
+                "  enter open · w window · n new · r name & space · del end · / filter · esc quit",
                 Style::new().fg(DIM),
-            ))
-        };
-        frame.render_widget(line, area);
+            ));
+        }
+        frame.render_widget(Line::from(line), area);
     }
 
     fn draw_dialog(&mut self, frame: &mut Frame, area: Rect) {
@@ -737,13 +750,17 @@ impl App {
         let (title, lines, hint) = match dialog {
             // drawn above, where it was asked for
             Dialog::Menu { .. } => return,
-            Dialog::New { title, space } => (
-                match space {
-                    Some(space) => format!(" New session in {space} "),
-                    None => " New session ".to_owned(),
-                },
-                vec![field("Name", title, true)],
-                "enter open · esc cancel",
+            Dialog::New {
+                title,
+                space,
+                field: active,
+            } => (
+                " New session ".to_owned(),
+                vec![
+                    field("Name", title, *active == 0),
+                    field("Space", space, *active == 1),
+                ],
+                "tab next · enter open · esc cancel",
             ),
             Dialog::Space { name, .. } => (
                 " Space ".to_owned(),
@@ -787,6 +804,7 @@ impl App {
         let inner = block.inner(rect);
         frame.render_widget(Clear, rect);
         frame.render_widget(block, rect);
+        self.dialog_area = rect;
         let mut body = lines;
         body.push(Line::default());
         body.push(Line::from(Span::styled(hint, Style::new().fg(DIM))));
@@ -845,12 +863,7 @@ impl App {
                     self.enter(name);
                 }
             }
-            KeyCode::Char('n') => {
-                self.dialog = Some(Dialog::New {
-                    title: String::new(),
-                    space: None,
-                })
-            }
+            KeyCode::Char('n') => self.ask_new(),
             KeyCode::Char('r') => {
                 if let Some(session) = self.selected_session() {
                     self.dialog = Some(Dialog::Edit {
@@ -919,28 +932,17 @@ impl App {
                 KeyCode::Char(c) => name.push(c),
                 _ => {}
             },
-            Dialog::New { title, space } => match key.code {
-                KeyCode::Enter if !title.trim().is_empty() => {
-                    let (title, space) = (title.trim().to_owned(), space.clone());
+            Dialog::New { title, space, .. } if key.code == KeyCode::Enter => {
+                if !title.trim().is_empty() {
+                    let (title, space) = (title.trim().to_owned(), space.trim().to_owned());
                     self.dialog = None;
-                    self.create(&title, space.as_deref());
+                    self.create(&title, Some(space.as_str()).filter(|s| !s.is_empty()));
                 }
-                KeyCode::Backspace => {
-                    title.pop();
-                }
-                KeyCode::Char(c) => title.push(c),
-                _ => {}
-            },
+            }
             Dialog::Edit {
-                name,
-                title,
-                space,
-                field,
-            } => match key.code {
-                KeyCode::Tab | KeyCode::BackTab | KeyCode::Up | KeyCode::Down => {
-                    *field = 1 - *field
-                }
-                KeyCode::Enter if !title.trim().is_empty() => {
+                name, title, space, ..
+            } if key.code == KeyCode::Enter => {
+                if !title.trim().is_empty() {
                     let (name, title, space) = (
                         name.clone(),
                         title.trim().to_owned(),
@@ -948,6 +950,22 @@ impl App {
                     );
                     self.dialog = None;
                     self.save(&name, &title, &space);
+                }
+            }
+            // the new session's fields are edited as a session's are
+            Dialog::New {
+                title,
+                space,
+                field,
+            }
+            | Dialog::Edit {
+                title,
+                space,
+                field,
+                ..
+            } => match key.code {
+                KeyCode::Tab | KeyCode::BackTab | KeyCode::Up | KeyCode::Down => {
+                    *field = 1 - *field
                 }
                 KeyCode::Backspace => {
                     if *field == 0 {
@@ -984,22 +1002,22 @@ impl App {
                     }
                     return;
                 }
+                // a click outside the dialog lets it go
+                if self.dialog.is_some() && !self.dialog_area.contains(at.into()) {
+                    self.dialog = None;
+                    return;
+                }
                 if self.dialog.is_none() {
+                    if self.new_button.contains(at.into()) {
+                        self.ask_new();
+                        return;
+                    }
                     self.press = self.card_at(at).map(|name| (name, at));
                     self.press_space = self
                         .headers
                         .iter()
                         .find(|(_, row)| row.contains(at.into()))
                         .map(|(name, _)| (name.clone(), at));
-                    // a space's background, past its heading and its cards
-                    self.press_group = if self.press.is_none() && self.press_space.is_none() {
-                        self.groups
-                            .iter()
-                            .find(|(_, rect)| rect.contains(at.into()))
-                            .map(|(space, _)| space.clone())
-                    } else {
-                        None
-                    };
                 }
             }
             MouseEventKind::Drag(MouseButton::Left) => {
@@ -1031,12 +1049,6 @@ impl App {
                 } else if let Some((name, _)) = self.press.take() {
                     self.selected = Some(name.clone());
                     self.enter(name);
-                } else if let Some(space) = self.press_group.take() {
-                    // a click on a space's background starts a session in it
-                    self.dialog = Some(Dialog::New {
-                        title: String::new(),
-                        space,
-                    });
                 } else if let Some((space, _)) = self.press_space.take() {
                     // a click on a space's name folds it, or opens it
                     match session::toggle_collapsed(&space) {
@@ -1049,7 +1061,6 @@ impl App {
                 }
                 self.press = None;
                 self.press_space = None;
-                self.press_group = None;
             }
             MouseEventKind::Down(MouseButton::Middle) if self.dialog.is_none() => {
                 if let Some(name) = self.card_at(at) {
@@ -1075,6 +1086,15 @@ impl App {
             MouseEventKind::ScrollUp => self.scroll = self.scroll.saturating_sub(3),
             _ => {}
         }
+    }
+
+    /// Asks for a new session's name and space.
+    fn ask_new(&mut self) {
+        self.dialog = Some(Dialog::New {
+            title: String::new(),
+            space: String::new(),
+            field: 0,
+        });
     }
 
     fn card_at(&self, at: (u16, u16)) -> Option<String> {
