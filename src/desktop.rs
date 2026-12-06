@@ -42,42 +42,12 @@ pub fn window_of(session: &str) -> Option<u32> {
 
 /// Makes the zmx client in the window of [session] the session's leader, so the session takes
 /// that window's size and the program repaints for it. Waits up to [wait] for the window to start.
+/// A client that does not catch SIGUSR1 yet (still starting, or an older zmx) is left alone: the
+/// signal would end it.
 pub fn lead(session: &str, wait: Duration) {
-    lead_found(wait, |processes| {
-        window_client(processes, session).map(|(client, _)| client)
-    });
-}
-
-/// The zmx client of [session] that came over the same SSH connection as this process: the
-/// nearest sshd ancestor is the same. A device keeps one connection, with a channel per session.
-fn connection_client(processes: &Processes, session: &str) -> Option<u32> {
-    let sshd = |pid| {
-        processes
-            .ancestors(pid)
-            .find(|(_, process)| process.name.starts_with("sshd"))
-            .map(|(sshd, _)| sshd)
-    };
-    let mine = sshd(std::process::id())?;
-    processes
-        .iter()
-        .filter(|(_, process)| attached_session(process) == Some(session))
-        .map(|(pid, _)| pid)
-        .find(|pid| sshd(*pid) == Some(mine))
-}
-
-/// Makes the zmx client of [session] on this SSH connection the session's leader, as [lead] does
-/// for a window. Waits up to [wait] for the client to start.
-pub fn lead_connection(session: &str, wait: Duration) {
-    lead_found(wait, |processes| connection_client(processes, session));
-}
-
-/// Signals the client [find] picks once it catches SIGUSR1, trying until [wait] runs out. A client
-/// that does not catch it yet (still starting, or an older zmx) is left alone: the signal would end
-/// it.
-fn lead_found(wait: Duration, find: impl Fn(&Processes) -> Option<u32>) {
     let deadline = Instant::now() + wait;
     loop {
-        if let Some(client) = find(&Processes::read()) {
+        if let Some((client, _)) = window_client(&Processes::read(), session) {
             if catches_usr1(client) {
                 unsafe { libc::kill(client as libc::pid_t, libc::SIGUSR1) };
                 return;

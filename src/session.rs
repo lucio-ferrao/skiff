@@ -30,10 +30,6 @@ pub struct Session {
     /// show it to the user then.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shown: Option<u64>,
-    /// When a device last put it on screen to work in it (`skiff focus`), in Unix milliseconds:
-    /// read-only screens show the sessions focused before it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub focused: Option<u64>,
     /// The link to the Claude conversation in it on claude.ai, to go on with it elsewhere ([claude_url]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claude_url: Option<String>,
@@ -57,7 +53,6 @@ pub fn sessions() -> std::io::Result<Vec<Session>> {
                 .to_owned(),
             since: session.label("since").and_then(|since| since.parse().ok()),
             shown: session.label("shown").and_then(|shown| shown.parse().ok()),
-            focused: session.label("focused").and_then(|focused| focused.parse().ok()),
             cwd: session.cwd.clone(),
             input: input_mode(session.pid),
             claude_url: session.pid.and_then(|shell| claude_url(&processes, shell)),
@@ -135,14 +130,6 @@ pub fn set_state(session: &str, state: &str, from: Option<&[&str]>) -> std::io::
         session,
         &[("state", state), ("since", &now_ms().to_string())],
     )?;
-    crate::store::mark_changed();
-    Ok(())
-}
-
-/// The session is the one on a device's screen: the time goes to the read-only screens, which show
-/// the others. Its client there does not lead it for this; it leads once something is typed in it.
-pub fn focus(session: &str) -> std::io::Result<()> {
-    zmx::set(session, &[("focused", &now_ms().to_string())])?;
     crate::store::mark_changed();
     Ok(())
 }

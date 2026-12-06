@@ -29,9 +29,6 @@ usage: skiff [<session>]                 open a session (no session: the session
        skiff state <idle|working|asking|ready> [--from <state,...>]
                                            for the session in $ZMX_SESSION
        skiff seen <session>
-       skiff focus <session>               the session is the one on a device's screen: read-only
-                                           screens show the others
-       skiff lead <session>                its client on this SSH connection leads it (takes its size)
        skiff run [--timeout <seconds>] <session> <command...>
                                            type a command into the session and wait for it
        skiff send <session> <text>         type keys into the session as they are
@@ -109,11 +106,6 @@ fn run(args: &[&str]) -> std::io::Result<()> {
         ["state", value] => state(value, None),
         ["state", value, "--from", from] => state(value, Some(from)),
         ["seen", name] => session::mark_seen(name),
-        ["focus", name] => session::focus(name),
-        ["lead", name] => {
-            desktop::lead_connection(name, std::time::Duration::from_secs(2));
-            Ok(())
-        }
         ["send", name, text] => run::send(name, text),
         ["show", name] => run::show_or_start(name),
         ["read", name] => run::read(name, 0),
