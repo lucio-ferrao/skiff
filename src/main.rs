@@ -1,6 +1,7 @@
 //! skiff: persistent terminal sessions on zmx, grouped in spaces, with the live state of the
 //! agent in each.
 
+mod claude;
 mod desktop;
 mod panel;
 mod procs;
@@ -192,12 +193,22 @@ fn state(state: &str, from: Option<&str>) -> std::io::Result<()> {
     if !known(&state) || from.as_ref().is_some_and(|from| !from.iter().all(known)) {
         return Err(usage_error());
     }
-    match std::env::var("ZMX_SESSION") {
-        Ok(name) if !name.is_empty() => {
+    match hook_session() {
+        Some(name) => {
             session::set_state(&name, state, from.as_deref())?;
             follow_claude_title(&name)
         }
-        _ => Ok(()),
+        None => Ok(()),
+    }
+}
+
+/// The session the agent calling a hook runs in: its $ZMX_SESSION, but for a conversation Claude
+/// Code has moved into its background service, whose environment came from wherever that service
+/// started; there, the session of the terminal showing the conversation, if one does.
+fn hook_session() -> Option<String> {
+    match claude::background_job() {
+        Some(job) => claude::shown_session(&job),
+        None => std::env::var("ZMX_SESSION").ok().filter(|name| !name.is_empty()),
     }
 }
 
