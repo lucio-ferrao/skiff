@@ -91,11 +91,12 @@ pub fn show_or_start(name: &str) -> io::Result<()> {
 
 /// Puts the session before the user: on the PC in a Ghostty window of its own (never the window or
 /// panel being typed in), opened in the graphical session, whose environment this process may lack;
-/// and in the clients that follow `shown` (Termarchy).
+/// and in the clients that follow `shown` (Termarchy). The window gets this process's PATH, where
+/// zmx is: the graphical session's may not have it.
 pub fn show(name: &str) -> io::Result<()> {
     if let Ok(skiff) = std::env::current_exe() {
         let _ = std::process::Command::new("systemd-run")
-            .args(["--user", "--quiet", "--collect"])
+            .args(["--user", "--quiet", "--collect", "--setenv=PATH"])
             .arg(skiff)
             .args(["window", name])
             .stdin(std::process::Stdio::null())
