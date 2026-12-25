@@ -30,6 +30,7 @@ usage: skiff [<session>]                 open a session (no session: the session
        skiff arrange <space...>            put the spaces in this order (those left out follow by name)
        skiff state <idle|working|asking|ready> [--from <state,...>]
                                            for the session in $ZMX_SESSION
+       skiff title <title>                 name the session in $ZMX_SESSION, as Claude's /rename does
        skiff seen <session>
        skiff run [--timeout <seconds>] <session> <command...>
                                            type a command into the session and wait for it
@@ -109,6 +110,7 @@ fn run(args: &[&str]) -> std::io::Result<()> {
         }
         ["state", value] => state(value, None),
         ["state", value, "--from", from] => state(value, Some(from)),
+        ["title", value] => title(value),
         ["seen", name] => session::mark_seen(name),
         ["send", name, text] => run::send(name, text),
         ["show", name] => run::show_or_start(name),
@@ -238,6 +240,20 @@ fn follow_claude_title(name: &str) -> std::io::Result<()> {
     let Some(title) = last_custom_title(transcript) else {
         return Ok(());
     };
+    set_title(name, title)
+}
+
+/// Called by agents without hooks of their own (the omp extension) when the user names the
+/// conversation. Outside a zmx session there is nothing to name.
+fn title(title: &str) -> std::io::Result<()> {
+    match hook_session() {
+        Some(name) => set_title(&name, title.to_owned()),
+        None => Ok(()),
+    }
+}
+
+/// Names session [name] [title]; its own name drops the title.
+fn set_title(name: &str, title: String) -> std::io::Result<()> {
     let mut spaces = store::Spaces::load();
     let current = spaces.titles.get(name).map_or(name, String::as_str);
     if current == title {

@@ -1,8 +1,8 @@
 //! Bringing the sessions back after the machine restarts, as they were: zmx keeps a session only
 //! while its processes live. `skiff save` (every minute, by a timer) writes down the directory of
 //! each live session and the Claude conversation in it; `skiff restore` (at login) starts again
-//! those of an earlier boot, in that directory, typing `claude --resume <id>` into the shell, so
-//! leaving Claude leaves the shell there.
+//! those of an earlier boot, in that directory, typing `claude --resume <id>` (or
+//! `omp --resume=<id>`) into the shell, so leaving the agent leaves the shell there.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -20,12 +20,16 @@ pub struct Saved {
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude: Option<Conversation>,
+    /// The omp conversation, whose id the skiff extension for omp puts in the session's `omp`
+    /// label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omp: Option<Conversation>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Conversation {
     pub id: String,
-    /// Where Claude runs, which is where `--resume` finds the conversation.
+    /// Where the agent runs, which is where `--resume` finds the conversation.
     pub cwd: Option<String>,
 }
 
@@ -83,10 +87,18 @@ pub fn save() -> io::Result<()> {
                 .pid
                 .and_then(|shell| crate::session::claude_conversation(&processes, shell))
                 .map(|(id, cwd)| Conversation { id, cwd });
+            // the label stays after omp ends: it counts while omp runs
+            let omp = session.label("omp").zip(session.pid).and_then(|(id, shell)| {
+                crate::session::omp_cwd(&processes, shell).map(|cwd| Conversation {
+                    id: id.to_owned(),
+                    cwd: Some(cwd),
+                })
+            });
             let entry = Saved {
                 boot: boot.clone(),
                 cwd: session.cwd,
                 claude,
+                omp,
             };
             (session.name, entry)
         })
@@ -99,7 +111,7 @@ pub fn save() -> io::Result<()> {
     store(&saved)
 }
 
-/// A conversation id typed into a shell: only what Claude's ids are made of.
+/// A conversation id typed into a shell: only what Claude's and omp's ids are made of.
 fn safe_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
@@ -117,8 +129,15 @@ pub fn restore() -> io::Result<()> {
             continue;
         }
         let claude = entry.claude.as_ref().filter(|claude| safe_id(&claude.id));
-        let cwd = claude
-            .and_then(|claude| claude.cwd.as_deref())
+        let omp = entry.omp.as_ref().filter(|omp| safe_id(&omp.id));
+        let resume = match (claude, omp) {
+            (Some(claude), _) => Some((claude, format!("claude --resume {}\r", claude.id))),
+            (None, Some(omp)) => Some((omp, format!("omp --resume={}\r", omp.id))),
+            (None, None) => None,
+        };
+        let cwd = resume
+            .as_ref()
+            .and_then(|(conversation, _)| conversation.cwd.as_deref())
             .or(entry.cwd.as_deref())
             .map(PathBuf::from)
             .filter(|dir| dir.is_dir());
@@ -126,8 +145,8 @@ pub fn restore() -> io::Result<()> {
             eprintln!("skiff: {name}: {err}");
             continue;
         }
-        if let Some(claude) = claude
-            && let Err(err) = zmx::send(name, &format!("claude --resume {}\r", claude.id))
+        if let Some((_, command)) = &resume
+            && let Err(err) = zmx::send(name, command)
         {
             eprintln!("skiff: {name}: {err}");
         }
@@ -147,7 +166,7 @@ mod tests {
     use super::*;
 
     fn entry(boot: &str) -> Saved {
-        Saved { boot: boot.into(), cwd: Some("/x".into()), claude: None }
+        Saved { boot: boot.into(), cwd: Some("/x".into()), claude: None, omp: None }
     }
 
     #[test]

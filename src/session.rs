@@ -241,6 +241,16 @@ pub fn claude_conversation(
         })
 }
 
+/// The directory of an `omp` process descending from [shell], if one does.
+pub fn omp_cwd(processes: &crate::procs::Processes, shell: u32) -> Option<String> {
+    processes
+        .iter()
+        .filter(|(_, process)| process.name == "omp")
+        .filter(|(pid, _)| processes.ancestors(*pid).any(|(ancestor, _)| ancestor == shell))
+        .find_map(|(pid, _)| std::fs::read_link(format!("/proc/{pid}/cwd")).ok())
+        .map(|cwd| cwd.to_string_lossy().into_owned())
+}
+
 /// Whether a `claude` process descends from [shell].
 fn claude_runs_under(shell: u32) -> bool {
     let processes = crate::procs::Processes::read();
