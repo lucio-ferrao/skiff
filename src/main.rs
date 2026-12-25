@@ -5,6 +5,7 @@ mod claude;
 mod desktop;
 mod panel;
 mod procs;
+mod restore;
 mod run;
 mod session;
 mod store;
@@ -38,6 +39,8 @@ usage: skiff [<session>]                 open a session (no session: the session
                                            starting it if it ended
                                            (run and send show it too)
        skiff seen-window <pid>             the sessions in the Ghostty window of that process
+       skiff save                          write down each session's directory and Claude conversation
+       skiff restore                       start again the sessions saved before the machine restarted
        skiff watch
        skiff ui
        skiff panel                         show here the session chosen in skiff ui (the first one until then)
@@ -112,6 +115,8 @@ fn run(args: &[&str]) -> std::io::Result<()> {
         ["read", name] => run::read(name, 0),
         ["read", name, "--lines", lines] => run::read(name, lines.parse().map_err(|_| usage_error())?),
         ["seen-window", pid] => seen_window(pid),
+        ["save"] => restore::save(),
+        ["restore"] => restore::restore(),
         ["watch"] => watch::watch(),
         ["panel"] => panel::panel(),
         ["master"] => ui::ui(true),

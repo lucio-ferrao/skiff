@@ -1,0 +1,7 @@
+[Unit]
+Description=skiff: write down each session's directory and Claude conversation
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+ExecStart=%h/.local/bin/skiff save

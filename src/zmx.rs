@@ -145,7 +145,16 @@ pub fn history(session: &str, scrollback: &str) -> io::Result<String> {
 /// Starts a session with a shell without attaching to it: `zmx run` needs a command, so it runs
 /// `true` there (its line stays on the new screen). Not from inside a session, which zmx would use.
 pub fn start(session: &str) -> io::Result<()> {
-    let status = Command::new("zmx")
+    start_in(session, None)
+}
+
+/// Starts the session with its shell in [dir] (None: this process's directory).
+pub fn start_in(session: &str, dir: Option<&std::path::Path>) -> io::Result<()> {
+    let mut command = Command::new("zmx");
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    let status = command
         .args(["run", session, "-d", "true"])
         .env_remove("ZMX_SESSION")
         .stdin(Stdio::null())

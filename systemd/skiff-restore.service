@@ -1,0 +1,12 @@
+[Unit]
+Description=skiff: start again the sessions saved before the machine restarted
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+ExecStart=%h/.local/bin/skiff restore
+# the sessions started outlive the service
+KillMode=process
+
+[Install]
+WantedBy=default.target

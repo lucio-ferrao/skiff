@@ -221,6 +221,26 @@ fn claude_url(processes: &crate::procs::Processes, shell: u32) -> Option<String>
         })
 }
 
+/// The conversation of a `claude` process descending from [shell] and the directory it runs in,
+/// from the file Claude Code keeps for the process (`sessionId`, `cwd`).
+pub fn claude_conversation(
+    processes: &crate::procs::Processes,
+    shell: u32,
+) -> Option<(String, Option<String>)> {
+    let dir = claude_sessions_dir()?;
+    processes
+        .iter()
+        .filter(|(_, process)| process.name == "claude")
+        .filter(|(pid, _)| processes.ancestors(*pid).any(|(ancestor, _)| ancestor == shell))
+        .find_map(|(pid, _)| {
+            let file = std::fs::read_to_string(dir.join(format!("{pid}.json"))).ok()?;
+            let value: serde_json::Value = serde_json::from_str(&file).ok()?;
+            let id = value.get("sessionId")?.as_str()?.to_owned();
+            let cwd = value.get("cwd").and_then(|cwd| cwd.as_str()).map(str::to_owned);
+            Some((id, cwd))
+        })
+}
+
 /// Whether a `claude` process descends from [shell].
 fn claude_runs_under(shell: u32) -> bool {
     let processes = crate::procs::Processes::read();
