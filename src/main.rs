@@ -168,7 +168,19 @@ fn new(name: &str, rest: &[&str]) -> std::io::Result<()> {
         .iter()
         .map(|arg| (*arg).to_owned())
         .collect::<Vec<_>>();
+    if called_by_agent() {
+        return zmx::start_running(name, None, &command);
+    }
     Err(zmx::attach(name, &command))
+}
+
+/// Inside a session and without a terminal: an agent's command (Claude's, omp's). There, `zmx
+/// attach` would move whoever shows this session to the other one (zmx's switch), so `new` and
+/// `open` only start the session. Typed in a terminal, they still move it.
+fn called_by_agent() -> bool {
+    use std::io::IsTerminal;
+    std::env::var_os("ZMX_SESSION").is_some_and(|current| !current.is_empty())
+        && !std::io::stdin().is_terminal()
 }
 
 /// Opens a session by its zmx name or, failing that, by the title a live session was given; a
@@ -188,6 +200,12 @@ fn open(name: &str) -> std::io::Result<()> {
             .find(|(session, title)| title == name && live.contains(session))
             .map_or_else(|| name.to_owned(), |(session, _)| session)
     };
+    if called_by_agent() {
+        if !live.contains(&name) {
+            zmx::start(&name)?;
+        }
+        return Ok(());
+    }
     session::mark_seen(&name)?;
     Err(zmx::attach(&name, &[]))
 }

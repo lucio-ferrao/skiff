@@ -150,12 +150,23 @@ pub fn start(session: &str) -> io::Result<()> {
 
 /// Starts the session with its shell in [dir] (None: this process's directory).
 pub fn start_in(session: &str, dir: Option<&std::path::Path>) -> io::Result<()> {
+    start_running(session, dir, &[])
+}
+
+/// Starts the session without attaching to it and types [line] into its shell (nothing: `true`).
+/// Without `$ZMX_SESSION`, so it never touches the session this process runs in.
+pub fn start_running(session: &str, dir: Option<&std::path::Path>, line: &[String]) -> io::Result<()> {
     let mut command = Command::new("zmx");
     if let Some(dir) = dir {
         command.current_dir(dir);
     }
+    command.args(["run", session, "-d"]);
+    if line.is_empty() {
+        command.arg("true");
+    } else {
+        command.args(line);
+    }
     let status = command
-        .args(["run", session, "-d", "true"])
         .env_remove("ZMX_SESSION")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
