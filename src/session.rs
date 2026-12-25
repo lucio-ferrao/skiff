@@ -251,6 +251,23 @@ pub fn omp_cwd(processes: &crate::procs::Processes, shell: u32) -> Option<String
         .map(|cwd| cwd.to_string_lossy().into_owned())
 }
 
+/// The arguments and directory of an `ssh` the shell [shell] runs itself: not one an agent's tool
+/// runs, nor the one ssh starts for a ProxyJump.
+pub fn ssh_command(
+    processes: &crate::procs::Processes,
+    shell: u32,
+) -> Option<(Vec<String>, Option<String>)> {
+    processes
+        .iter()
+        .find(|(_, process)| process.name == "ssh" && process.parent == shell)
+        .map(|(pid, process)| {
+            let cwd = std::fs::read_link(format!("/proc/{pid}/cwd"))
+                .ok()
+                .map(|cwd| cwd.to_string_lossy().into_owned());
+            (process.args.clone(), cwd)
+        })
+}
+
 /// Whether a `claude` process descends from [shell].
 fn claude_runs_under(shell: u32) -> bool {
     let processes = crate::procs::Processes::read();

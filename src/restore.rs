@@ -2,7 +2,9 @@
 //! while its processes live. `skiff save` (every minute, by a timer) writes down the directory of
 //! each live session and the Claude conversation in it; `skiff restore` (at login) starts again
 //! those of an earlier boot, in that directory, typing `claude --resume <id>` (or
-//! `omp --resume=<id>`) into the shell, so leaving the agent leaves the shell there.
+//! `omp --resume=<id>`) into the shell, so leaving the agent leaves the shell there. An `ssh` run
+//! from the shell is typed back without Enter: most hosts ask for an approval on the phone, so
+//! the connection waits until the user opens the session and presses it.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -24,6 +26,15 @@ pub struct Saved {
     /// label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub omp: Option<Conversation>,
+    /// An `ssh` the shell ran, whose connection does not survive the restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh: Option<Ssh>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Ssh {
+    pub args: Vec<String>,
+    pub cwd: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -94,11 +105,16 @@ pub fn save() -> io::Result<()> {
                     cwd: Some(cwd),
                 })
             });
+            let ssh = session.pid.and_then(|shell| {
+                crate::session::ssh_command(&processes, shell)
+                    .map(|(args, cwd)| Ssh { args, cwd })
+            });
             let entry = Saved {
                 boot: boot.clone(),
                 cwd: session.cwd,
                 claude,
                 omp,
+                ssh,
             };
             (session.name, entry)
         })
@@ -116,6 +132,25 @@ fn safe_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// [args] as a line for the shell: plain arguments as they are, the others in single quotes; None
+/// when one holds a line break, which would run what follows it.
+fn shell_line(args: &[String]) -> Option<String> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "@%+=:,./_-".contains(c);
+    let quoted = args
+        .iter()
+        .map(|arg| {
+            if arg.contains(['\n', '\r']) {
+                None
+            } else if !arg.is_empty() && arg.chars().all(plain) {
+                Some(arg.clone())
+            } else {
+                Some(format!("'{}'", arg.replace('\'', "'\\''")))
+            }
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (!quoted.is_empty()).then(|| quoted.join(" "))
+}
+
 pub fn restore() -> io::Result<()> {
     let boot = boot_id()?;
     let live = zmx::list()?
@@ -130,14 +165,22 @@ pub fn restore() -> io::Result<()> {
         }
         let claude = entry.claude.as_ref().filter(|claude| safe_id(&claude.id));
         let omp = entry.omp.as_ref().filter(|omp| safe_id(&omp.id));
-        let resume = match (claude, omp) {
-            (Some(claude), _) => Some((claude, format!("claude --resume {}\r", claude.id))),
-            (None, Some(omp)) => Some((omp, format!("omp --resume={}\r", omp.id))),
-            (None, None) => None,
+        let ssh = entry
+            .ssh
+            .as_ref()
+            .and_then(|ssh| Some((ssh.cwd.as_deref(), shell_line(&ssh.args)?)));
+        // the command to type and the directory to type it in
+        let resume = match (claude, omp, ssh) {
+            (Some(claude), _, _) => Some((
+                claude.cwd.as_deref(),
+                format!("claude --resume {}\r", claude.id),
+            )),
+            (None, Some(omp), _) => Some((omp.cwd.as_deref(), format!("omp --resume={}\r", omp.id))),
+            (None, None, ssh) => ssh,
         };
         let cwd = resume
             .as_ref()
-            .and_then(|(conversation, _)| conversation.cwd.as_deref())
+            .and_then(|(cwd, _)| *cwd)
             .or(entry.cwd.as_deref())
             .map(PathBuf::from)
             .filter(|dir| dir.is_dir());
@@ -166,7 +209,7 @@ mod tests {
     use super::*;
 
     fn entry(boot: &str) -> Saved {
-        Saved { boot: boot.into(), cwd: Some("/x".into()), claude: None, omp: None }
+        Saved { boot: boot.into(), cwd: Some("/x".into()), claude: None, omp: None, ssh: None }
     }
 
     #[test]
@@ -187,5 +230,17 @@ mod tests {
         assert!(safe_id("0b5c2f9e-1d2a-4c3b-9e8f-7a6b5c4d3e2f"));
         assert!(!safe_id("x; rm -r ~"));
         assert!(!safe_id(""));
+    }
+
+    #[test]
+    fn ssh_arguments_are_quoted_for_the_shell() {
+        let args = |list: &[&str]| list.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        assert_eq!(shell_line(&args(&["ssh", "dograh"])).unwrap(), "ssh dograh");
+        assert_eq!(
+            shell_line(&args(&["ssh", "-t", "bo.solx.pt", "sudo su - play7"])).unwrap(),
+            "ssh -t bo.solx.pt 'sudo su - play7'"
+        );
+        assert_eq!(shell_line(&args(&["ssh", "h", "it's"])).unwrap(), "ssh h 'it'\\''s'");
+        assert_eq!(shell_line(&args(&["ssh", "h", "a\nrm"])), None);
     }
 }
